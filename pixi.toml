@@ -1,0 +1,14 @@
+[workspace]
+authors = ["Claudius Kienle <>"]
+channels = ["conda-forge"]
+name = "bookshelf"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[tasks]
+dev = "go run ./cmd/bookshelf"
+build = "CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/bookshelf ./cmd/bookshelf"
+test = "go test -v ./..."
+
+[dependencies]
+go = ">=1.27.4,<2"

@@ -1,0 +1,65 @@
+{{define "content"}}
+{{if .Data.Code}}
+<div class="code-banner">
+  <div><strong>Tolino / E-Ink Transfer Code</strong>{{if .Data.Book}} for <em>{{.Data.Book}}</em>{{end}}</div>
+  <div class="code-big">{{.Data.Code}}</div>
+  <div>Open <strong>{{.BaseURL}}/go</strong> in your Tolino browser and enter this code (valid 15 min).</div>
+</div>
+{{end}}
+
+<div class="toolbar">
+  <form class="search-form" method="get" action="/">
+    <input type="text" name="q" value="{{.Data.Query}}" placeholder="Search title, author, or uploader...">
+    <button class="btn" type="submit">Search</button>
+    {{if .Data.Query}}<a class="btn" href="/">Clear</a>{{end}}
+  </form>
+  <a class="btn btn-primary" href="/upload">+ Upload EPUB</a>
+</div>
+
+{{if .Data.Books}}
+<div class="book-grid">
+  {{range .Data.Books}}
+  <article class="book-card">
+    <a class="book-cover-wrap" href="/books/{{.ID}}">
+      {{if .CoverPath}}
+        <img src="/books/{{.ID}}/cover" alt="{{.Title}}" loading="lazy">
+      {{else}}
+        <div class="cover-placeholder">
+          <div class="ph-title">{{.Title}}</div>
+          {{if .Author}}<div class="ph-author">{{.Author}}</div>{{end}}
+        </div>
+      {{end}}
+    </a>
+    <div class="book-body">
+      <a class="book-title" href="/books/{{.ID}}">{{.Title}}</a>
+      {{if .Author}}<div class="book-author">{{.Author}}</div>{{end}}
+      <div class="book-meta">Shared by {{.Uploader}} · {{formatBytes .FileSize}}</div>
+      <div class="book-actions">
+        {{if and $.SMTPConfigured $.User.DeviceEmail}}
+          <form method="post" action="/books/{{.ID}}/send-email">
+            <input type="hidden" name="back" value="/">
+            <button class="btn btn-primary btn-sm" type="submit" title="Email to {{$.User.DeviceEmail}}">Send to PocketBook</button>
+          </form>
+        {{end}}
+        <form method="post" action="/books/{{.ID}}/tolino-code">
+          <input type="hidden" name="back" value="/">
+          <button class="btn btn-sm" type="submit" title="Generate 4-char code for Tolino /go">Tolino Code</button>
+        </form>
+        <a class="btn btn-sm" href="/books/{{.ID}}/download">Download</a>
+      </div>
+    </div>
+  </article>
+  {{end}}
+</div>
+{{else}}
+<div class="card empty">
+  {{if .Data.Query}}
+    <p>No books matching <strong>{{.Data.Query}}</strong>.</p>
+    <a class="btn" href="/">Show all books</a>
+  {{else}}
+    <p>The bookshelf is empty. Upload the first EPUB to share with your friends!</p>
+    <a class="btn btn-primary" href="/upload">Upload EPUB</a>
+  {{end}}
+</div>
+{{end}}
+{{end}}

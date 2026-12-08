@@ -1,0 +1,42 @@
+image:
+  repository: ghcr.io/claudius-kienle/bookshelf
+  tag: latest
+  pullPolicy: IfNotPresent
+  pullSecret: ""
+
+ingressroute:
+  enabled: true
+  host: books.example.com
+  clusterIssuer: letsencrypt-prod
+  entryPoints:
+    - websecure
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClassName: ""
+  accessMode: ReadWriteOnce
+  longhornBackupGroup: "" # e.g. "low-prio" if using Longhorn recurring jobs
+
+config:
+  allowMemberInvites: false
+  maxUploadMB: 100
+
+smtp:
+  # Recommended: create a Secret out-of-band (with keys SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_TLS)
+  # and reference it here.
+  existingSecret: ""
+  # Or provide inline values (a Secret will be created by the chart if host & from are set and existingSecret is empty)
+  host: ""
+  port: 587
+  user: ""
+  pass: ""
+  from: ""
+  tls: starttls
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi

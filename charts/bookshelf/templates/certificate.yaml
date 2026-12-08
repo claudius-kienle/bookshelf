@@ -1,0 +1,15 @@
+{{- if .Values.ingressroute.enabled }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "bookshelf.fullname" . }}-tls
+  labels:
+    {{- include "bookshelf.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "bookshelf.fullname" . }}-tls
+  dnsNames:
+    - {{ .Values.ingressroute.host }}
+  issuerRef:
+    name: {{ .Values.ingressroute.clusterIssuer }}
+    kind: ClusterIssuer
+{{- end }}

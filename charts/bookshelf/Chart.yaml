@@ -1,0 +1,6 @@
+apiVersion: v2
+name: bookshelf
+description: Ultra-lightweight self-hosted EPUB library for PocketBook and Tolino
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

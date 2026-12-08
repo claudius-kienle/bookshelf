@@ -1,0 +1,59 @@
+{{define "content"}}
+<div style="max-width:600px;margin:0 auto">
+  <div class="card">
+    <h1 style="margin-top:0">Your Settings</h1>
+    <form method="post" action="/settings">
+      <div class="field">
+        <label for="name">Display Name</label>
+        <input id="name" name="name" type="text" value="{{.User.Name}}" required>
+      </div>
+      <div class="field">
+        <label for="device_type">Primary E-Reader</label>
+        <select id="device_type" name="device_type">
+          <option value="pocketbook" {{if eq .User.DeviceType "pocketbook"}}selected{{end}}>PocketBook</option>
+          <option value="tolino" {{if eq .User.DeviceType "tolino"}}selected{{end}}>Tolino</option>
+          <option value="other" {{if eq .User.DeviceType "other"}}selected{{end}}>Other</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="device_email">PocketBook Send-to-Device Email</label>
+        <input id="device_email" name="device_email" type="email" value="{{.User.DeviceEmail}}" placeholder="yourname@pbsync.com">
+        {{if .SMTPConfigured}}
+          <div class="hint">
+            Make sure <strong>{{.SMTPFrom}}</strong> is whitelisted in your PocketBook Send-to-PocketBook settings (or confirm the first email from PocketBook).
+          </div>
+        {{else}}
+          <div class="hint">
+            Note: SMTP is not configured on this server yet (set <code>SMTP_HOST</code> and <code>SMTP_FROM</code>).
+          </div>
+        {{end}}
+      </div>
+      <button class="btn btn-primary" type="submit">Save Settings</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:1.1rem">Tolino &amp; PocketBook Tips</h2>
+    <ul style="padding-left:1.25rem;margin-bottom:0">
+      <li><strong>Tolino (easiest):</strong> Bookmark <code>{{.BaseURL}}/go</code> in your Tolino browser. On your phone, tap <em>Tolino Code</em> on any book, then type the 4-character code on your Tolino.</li>
+      <li><strong>Tolino (direct):</strong> Bookmark <code>{{.BaseURL}}/?eink=1</code> to browse and download in high-contrast E-Ink mode.</li>
+      <li><strong>PocketBook (1-click):</strong> Save your <code>@pbsync.com</code> email above, or connect OPDS to <code>{{.BaseURL}}/opds</code> with your Bookshelf email &amp; password.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:1.1rem">Change Password</h2>
+    <form method="post" action="/settings/password">
+      <div class="field">
+        <label for="current_password">Current Password</label>
+        <input id="current_password" name="current_password" type="password" required>
+      </div>
+      <div class="field">
+        <label for="new_password">New Password (min 6 characters)</label>
+        <input id="new_password" name="new_password" type="password" minlength="6" required>
+      </div>
+      <button class="btn" type="submit">Update Password</button>
+    </form>
+  </div>
+</div>
+{{end}}

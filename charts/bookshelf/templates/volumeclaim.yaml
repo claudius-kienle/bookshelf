@@ -1,0 +1,24 @@
+{{- if .Values.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bookshelf.fullname" . }}-data
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "bookshelf.labels" . | nindent 4 }}
+    {{- if .Values.persistence.longhornBackupGroup }}
+    recurring-job.longhorn.io/source: enabled
+    recurring-job-group.longhorn.io/{{ .Values.persistence.longhornBackupGroup }}: enabled
+    {{- end }}
+spec:
+  accessModes:
+    - {{ .Values.persistence.accessMode }}
+  volumeMode: Filesystem
+  {{- if .Values.persistence.storageClassName }}
+  storageClassName: {{ .Values.persistence.storageClassName }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+{{- end }}

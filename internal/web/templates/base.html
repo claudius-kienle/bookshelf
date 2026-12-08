@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · Bookshelf</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="{{if .EInk}}eink{{end}}">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">📚 Bookshelf</a>
+      <nav class="nav">
+        {{if .User}}
+          <a href="/">Library</a>
+          <a href="/upload">Upload</a>
+          <a href="/go">Tolino /go</a>
+          {{if .CanInvite}}<a href="/invites">Invites</a>{{end}}
+          <a href="/settings">{{.User.Name}}</a>
+          {{if .EInk}}
+            <a href="?eink=0" title="Switch to normal mode">Normal UI</a>
+          {{else}}
+            <a href="?eink=1" title="High-contrast mode for Tolino & PocketBook browsers">E-Ink UI</a>
+          {{end}}
+          <form method="post" action="/logout"><button class="btn-link" type="submit">Sign out</button></form>
+        {{else}}
+          <a href="/go">Tolino /go</a>
+          <a href="/login">Sign in</a>
+        {{end}}
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    {{if .Flash}}
+      <div class="flash {{.FlashType}}">{{.Flash}}</div>
+    {{end}}
+    {{template "content" .}}
+  </main>
+</body>
+</html>

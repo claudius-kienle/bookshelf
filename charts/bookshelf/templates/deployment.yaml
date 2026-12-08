@@ -1,0 +1,92 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bookshelf.fullname" . }}
+  labels:
+    {{- include "bookshelf.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # SQLite on RWO PVC
+  selector:
+    matchLabels:
+      {{- include "bookshelf.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bookshelf.labels" . | nindent 8 }}
+    spec:
+      securityContext:
+        fsGroup: 65532
+      {{- if .Values.image.pullSecret }}
+      imagePullSecrets:
+        - name: {{ .Values.image.pullSecret }}
+      {{- end }}
+      containers:
+        - name: bookshelf
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: DATA_DIR
+              value: "/data"
+            - name: BASE_URL
+              value: "https://{{ .Values.ingressroute.host }}"
+            - name: ALLOW_MEMBER_INVITES
+              value: {{ .Values.config.allowMemberInvites | quote }}
+            - name: MAX_UPLOAD_MB
+              value: {{ .Values.config.maxUploadMB | quote }}
+          {{- if .Values.smtp.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.smtp.existingSecret }}
+          {{- else if and .Values.smtp.host .Values.smtp.from }}
+          envFrom:
+            - secretRef:
+                name: {{ include "bookshelf.fullname" . }}-smtp
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          {{- if .Values.persistence.enabled }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          {{- end }}
+      {{- if .Values.persistence.enabled }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "bookshelf.fullname" . }}-data
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bookshelf.fullname" . }}
+  labels:
+    {{- include "bookshelf.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "bookshelf.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

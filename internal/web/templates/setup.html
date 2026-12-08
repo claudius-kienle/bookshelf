@@ -1,0 +1,35 @@
+{{define "content"}}
+<div class="card auth-card">
+  <h1 style="margin-top:0">Create Admin Account</h1>
+  <p class="hint" style="margin-bottom:1.25rem">First-time setup. After creating your account, friends can only join via invite links you share.</p>
+
+  <form method="post" action="/setup">
+    <div class="field">
+      <label for="name">Your Name</label>
+      <input id="name" name="name" type="text" required autofocus placeholder="Alex">
+    </div>
+    <div class="field">
+      <label for="email">Login Email</label>
+      <input id="email" name="email" type="email" required placeholder="alex@example.com">
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" minlength="6" required>
+    </div>
+    <div class="field">
+      <label for="device_type">Your E-Reader</label>
+      <select id="device_type" name="device_type">
+        <option value="pocketbook">PocketBook (Send via Email)</option>
+        <option value="tolino">Tolino (Download / 4-char Code)</option>
+        <option value="other">Other</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="device_email">PocketBook Email (optional)</label>
+      <input id="device_email" name="device_email" type="email" placeholder="yourname@pbsync.com">
+      <div class="hint">You can set or change this later in Settings.</div>
+    </div>
+    <button class="btn btn-primary" type="submit" style="width:100%">Create Account &amp; Start</button>
+  </form>
+</div>
+{{end}}

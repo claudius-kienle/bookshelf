@@ -1,0 +1,16 @@
+{{define "content"}}
+<div class="card" style="max-width:580px;margin:1rem auto">
+  <h1 style="margin-top:0">Upload EPUBs</h1>
+  <p class="hint" style="margin-bottom:1.25rem">
+    Select one or more <code>.epub</code> files. Title, author, description, and cover image are extracted automatically and shared with everyone on the shelf.
+  </p>
+
+  <form method="post" action="/upload" enctype="multipart/form-data">
+    <div class="field">
+      <label for="files">EPUB Files</label>
+      <input id="files" name="files" type="file" accept=".epub,application/epub+zip" multiple required>
+    </div>
+    <button class="btn btn-primary" type="submit">Upload to Bookshelf</button>
+  </form>
+</div>
+{{end}}

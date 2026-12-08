@@ -1,0 +1,19 @@
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/go-1.27.4-nocgo_h5bca530_2.conda
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/go-1.27.4-nocgo_h5bca530_2.conda
+  sha256: 82a98088542f824409560aa909260099145f432debcd83e1843523b27ca3052b
+  md5: af955e25ce7b53015e4ef942bff8b082
+  license: BSD-3-Clause
+  license_family: BSD
+  run_exports: {}
+  size: 60037025
+  timestamp: 1796137483623

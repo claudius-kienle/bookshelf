@@ -1,0 +1,87 @@
+{{define "content"}}
+{{if .Data.NewCode}}
+<div class="code-banner">
+  <div><strong>Share this one-time invite link with your friend:</strong></div>
+  <div class="mono" style="margin:0.65rem 0;font-size:1rem;font-weight:700">{{.BaseURL}}/invite/{{.Data.NewCode}}</div>
+  <div class="hint">Valid for 14 days.</div>
+</div>
+{{end}}
+
+<div class="card">
+  <h1 style="margin-top:0">Invite a Friend</h1>
+  <form method="post" action="/invites" style="display:flex;flex-wrap:wrap;gap:0.6rem;align-items:flex-end">
+    <div class="field" style="flex:1;min-width:220px;margin-bottom:0">
+      <label for="note">Note (optional, e.g. friend's name)</label>
+      <input id="note" name="note" type="text" placeholder="e.g. Lisa (Tolino)">
+    </div>
+    <button class="btn btn-primary" type="submit">Generate Invite Link</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;font-size:1.1rem">Invite Links</h2>
+  {{if .Data.Invites}}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Link / Note</th>
+        <th>Status</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Data.Invites}}
+      <tr>
+        <td>
+          {{if .Note}}<div><strong>{{.Note}}</strong></div>{{end}}
+          <div class="mono">{{$.BaseURL}}/invite/{{.Code}}</div>
+        </td>
+        <td>
+          {{if .UsedBy.Valid}}
+            Joined as {{.UsedByStr}}
+          {{else if isExpired .ExpiresAt}}
+            Expired
+          {{else}}
+            Active (until {{formatDate .ExpiresAt}})
+          {{end}}
+        </td>
+        <td style="text-align:right">
+          {{if not .UsedBy.Valid}}
+          <form method="post" action="/invites/{{.Code}}/delete" style="margin:0">
+            <button class="btn btn-danger btn-sm" type="submit">Revoke</button>
+          </form>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{else}}
+    <p class="hint">No invites yet.</p>
+  {{end}}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;font-size:1.1rem">Members ({{len .Data.Users}})</h2>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>Email</th>
+        <th>E-Reader</th>
+        <th>Joined</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Data.Users}}
+      <tr>
+        <td>{{.Name}}{{if .IsAdmin}} <strong>(Admin)</strong>{{end}}</td>
+        <td>{{.Email}}</td>
+        <td>{{.DeviceType}}</td>
+        <td>{{formatDate .CreatedAt}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}

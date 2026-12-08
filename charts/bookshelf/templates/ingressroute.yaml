@@ -1,0 +1,19 @@
+{{- if .Values.ingressroute.enabled }}
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ include "bookshelf.fullname" . }}-ingress
+  labels:
+    {{- include "bookshelf.labels" . | nindent 4 }}
+spec:
+  entryPoints:
+    {{- toYaml .Values.ingressroute.entryPoints | nindent 4 }}
+  routes:
+    - kind: Rule
+      match: Host(`{{ .Values.ingressroute.host }}`)
+      services:
+        - name: {{ include "bookshelf.fullname" . }}
+          port: 80
+  tls:
+    secretName: {{ include "bookshelf.fullname" . }}-tls
+{{- end }}

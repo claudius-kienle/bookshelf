@@ -1,0 +1,79 @@
+{{define "content"}}
+<p style="margin-top:0"><a href="/">← Back to library</a></p>
+
+{{if .Data.Code}}
+<div class="code-banner">
+  <div><strong>Tolino / E-Ink Transfer Code</strong></div>
+  <div class="code-big">{{.Data.Code}}</div>
+  <div>Open <strong>{{.BaseURL}}/go</strong> in your Tolino browser and enter this code (valid 15 min).</div>
+</div>
+{{end}}
+
+{{$b := .Data.Book}}
+<div class="card book-detail">
+  <div>
+    <div class="book-cover-wrap" style="border-radius:8px;border:1px solid var(--border)">
+      {{if $b.CoverPath}}
+        <img src="/books/{{$b.ID}}/cover" alt="{{$b.Title}}">
+      {{else}}
+        <div class="cover-placeholder">
+          <div class="ph-title">{{$b.Title}}</div>
+          {{if $b.Author}}<div class="ph-author">{{$b.Author}}</div>{{end}}
+        </div>
+      {{end}}
+    </div>
+  </div>
+
+  <div>
+    <h1 style="margin:0 0 0.25rem">{{$b.Title}}</h1>
+    {{if $b.Author}}<p style="margin:0 0 0.75rem;color:var(--muted);font-size:1.05rem">{{$b.Author}}</p>{{end}}
+    <p class="hint" style="margin-bottom:1.25rem">
+      Shared by <strong>{{$b.Uploader}}</strong> on {{formatDate $b.CreatedAt}} · {{formatBytes $b.FileSize}}{{if $b.Language}} · {{$b.Language}}{{end}}
+    </p>
+
+    <div class="book-actions" style="margin-bottom:1.25rem">
+      <a class="btn btn-primary" href="/books/{{$b.ID}}/download">Download EPUB</a>
+      <form method="post" action="/books/{{$b.ID}}/tolino-code">
+        <button class="btn" type="submit">Get Tolino /go Code</button>
+      </form>
+      {{if and .SMTPConfigured .User.DeviceEmail}}
+        <form method="post" action="/books/{{$b.ID}}/send-email">
+          <button class="btn btn-primary" type="submit">Send to PocketBook ({{.User.DeviceEmail}})</button>
+        </form>
+      {{else if .SMTPConfigured}}
+        <a class="btn" href="/settings">Set PocketBook Email</a>
+      {{end}}
+    </div>
+
+    {{if $b.Description}}
+      <p style="white-space:pre-line">{{$b.Description}}</p>
+    {{end}}
+  </div>
+</div>
+
+{{if .Data.CanEdit}}
+<details class="card">
+  <summary style="cursor:pointer;font-weight:600">Edit metadata or delete book</summary>
+  <form method="post" action="/books/{{$b.ID}}/edit" style="margin-top:1rem">
+    <div class="field">
+      <label for="title">Title</label>
+      <input id="title" name="title" type="text" value="{{$b.Title}}" required>
+    </div>
+    <div class="field">
+      <label for="author">Author</label>
+      <input id="author" name="author" type="text" value="{{$b.Author}}">
+    </div>
+    <div class="field">
+      <label for="description">Description</label>
+      <textarea id="description" name="description" rows="4">{{$b.Description}}</textarea>
+    </div>
+    <button class="btn btn-primary" type="submit">Save Changes</button>
+  </form>
+
+  <hr style="border:none;border-top:1px solid var(--border);margin:1.25rem 0">
+  <form method="post" action="/books/{{$b.ID}}/delete" onsubmit="return confirm('Delete this book for everyone?')">
+    <button class="btn btn-danger" type="submit">Delete Book</button>
+  </form>
+</details>
+{{end}}
+{{end}}
