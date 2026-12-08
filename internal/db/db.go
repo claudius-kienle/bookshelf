@@ -2,6 +2,7 @@ package db
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -25,14 +26,21 @@ type Store struct {
 }
 
 type User struct {
-	ID           int64
-	Name         string
-	Email        string
-	PasswordHash string
-	IsAdmin      bool
-	DeviceType   string // "pocketbook", "tolino", "other"
-	DeviceEmail  string // e.g. user@pbsync.com
-	CreatedAt    time.Time
+	ID          int64
+	Name        string
+	Email       string
+	OPDSToken   string
+	IsAdmin     bool
+	DeviceType  string // "pocketbook", "tolino", "other"
+	DeviceEmail string // e.g. user@pbsync.com
+	CreatedAt   time.Time
+}
+
+type LoginToken struct {
+	Token     string
+	Code      string
+	UserID    int64
+	ExpiresAt time.Time
 }
 
 type Invite struct {
@@ -97,15 +105,24 @@ func (s *Store) Close() error {
 func (s *Store) migrate() error {
 	const schema = `
 CREATE TABLE IF NOT EXISTS users (
-	id            INTEGER PRIMARY KEY AUTOINCREMENT,
-	name          TEXT NOT NULL,
-	email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-	password_hash TEXT NOT NULL,
-	is_admin      INTEGER NOT NULL DEFAULT 0,
-	device_type   TEXT NOT NULL DEFAULT 'pocketbook',
-	device_email  TEXT NOT NULL DEFAULT '',
-	created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	name         TEXT NOT NULL,
+	email        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	opds_token   TEXT NOT NULL DEFAULT '',
+	is_admin     INTEGER NOT NULL DEFAULT 0,
+	device_type  TEXT NOT NULL DEFAULT 'pocketbook',
+	device_email TEXT NOT NULL DEFAULT '',
+	created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS login_tokens (
+	token      TEXT PRIMARY KEY,
+	code       TEXT NOT NULL,
+	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	expires_at DATETIME NOT NULL,
+	attempts   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_login_tokens_user ON login_tokens(user_id);
 
 CREATE TABLE IF NOT EXISTS sessions (
 	token      TEXT PRIMARY KEY,
@@ -160,14 +177,14 @@ func (s *Store) UserCount() (int, error) {
 	return n, err
 }
 
-func (s *Store) CreateUser(name, email, passwordHash string, isAdmin bool, deviceType, deviceEmail string) (User, error) {
+func (s *Store) CreateUser(name, email string, isAdmin bool, deviceType, deviceEmail string) (User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if deviceType == "" {
 		deviceType = "pocketbook"
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO users (name, email, password_hash, is_admin, device_type, device_email) VALUES (?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(name), email, passwordHash, boolToInt(isAdmin), deviceType, strings.TrimSpace(deviceEmail),
+		`INSERT INTO users (name, email, is_admin, device_type, device_email) VALUES (?, ?, ?, ?, ?)`,
+		strings.TrimSpace(name), email, boolToInt(isAdmin), deviceType, strings.TrimSpace(deviceEmail),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -183,8 +200,8 @@ func (s *Store) GetUserByID(id int64) (User, error) {
 	var u User
 	var adminInt int
 	err := s.db.QueryRow(
-		`SELECT id, name, email, password_hash, is_admin, device_type, device_email, created_at FROM users WHERE id = ?`, id,
-	).Scan(&u.ID, &u.Name, &u.Email, &u.PasswordHash, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt)
+		`SELECT id, name, email, opds_token, is_admin, device_type, device_email, created_at FROM users WHERE id = ?`, id,
+	).Scan(&u.ID, &u.Name, &u.Email, &u.OPDSToken, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -196,9 +213,9 @@ func (s *Store) GetUserByEmail(email string) (User, error) {
 	var u User
 	var adminInt int
 	err := s.db.QueryRow(
-		`SELECT id, name, email, password_hash, is_admin, device_type, device_email, created_at FROM users WHERE email = ?`,
+		`SELECT id, name, email, opds_token, is_admin, device_type, device_email, created_at FROM users WHERE email = ?`,
 		strings.ToLower(strings.TrimSpace(email)),
-	).Scan(&u.ID, &u.Name, &u.Email, &u.PasswordHash, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt)
+	).Scan(&u.ID, &u.Name, &u.Email, &u.OPDSToken, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -214,13 +231,17 @@ func (s *Store) UpdateUserProfile(id int64, name, deviceType, deviceEmail string
 	return err
 }
 
-func (s *Store) UpdateUserPassword(id int64, passwordHash string) error {
-	_, err := s.db.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, passwordHash, id)
-	return err
+func (s *Store) RotateOPDSToken(id int64) (string, error) {
+	tok, err := randomHex(12)
+	if err != nil {
+		return "", err
+	}
+	_, err = s.db.Exec(`UPDATE users SET opds_token = ? WHERE id = ?`, tok, id)
+	return tok, err
 }
 
 func (s *Store) ListUsers() ([]User, error) {
-	rows, err := s.db.Query(`SELECT id, name, email, password_hash, is_admin, device_type, device_email, created_at FROM users ORDER BY created_at ASC`)
+	rows, err := s.db.Query(`SELECT id, name, email, opds_token, is_admin, device_type, device_email, created_at FROM users ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -229,13 +250,86 @@ func (s *Store) ListUsers() ([]User, error) {
 	for rows.Next() {
 		var u User
 		var adminInt int
-		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.PasswordHash, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.OPDSToken, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt); err != nil {
 			return nil, err
 		}
 		u.IsAdmin = adminInt != 0
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// --- Passwordless Login Tokens (Magic Link + 6-Digit Code) ---
+
+func (s *Store) CreateLoginToken(userID int64, ttl time.Duration) (LoginToken, error) {
+	token, err := randomHex(32)
+	if err != nil {
+		return LoginToken{}, err
+	}
+	code, err := randomDigits(6)
+	if err != nil {
+		return LoginToken{}, err
+	}
+	expires := time.Now().UTC().Add(ttl)
+	// Replace any previous pending tokens for this user
+	_, _ = s.db.Exec(`DELETE FROM login_tokens WHERE user_id = ?`, userID)
+	_, err = s.db.Exec(
+		`INSERT INTO login_tokens (token, code, user_id, expires_at) VALUES (?, ?, ?, ?)`,
+		token, code, userID, expires,
+	)
+	if err != nil {
+		return LoginToken{}, err
+	}
+	return LoginToken{Token: token, Code: code, UserID: userID, ExpiresAt: expires}, nil
+}
+
+func (s *Store) VerifyLoginToken(token string) (User, error) {
+	var userID int64
+	err := s.db.QueryRow(
+		`SELECT user_id FROM login_tokens WHERE token = ? AND expires_at > ?`,
+		strings.TrimSpace(token), time.Now().UTC(),
+	).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, err
+	}
+	_, _ = s.db.Exec(`DELETE FROM login_tokens WHERE token = ?`, token)
+	return s.GetUserByID(userID)
+}
+
+func (s *Store) VerifyLoginCode(email, code string) (User, error) {
+	u, err := s.GetUserByEmail(email)
+	if err != nil {
+		return User{}, ErrNotFound
+	}
+	code = strings.ReplaceAll(strings.TrimSpace(code), " ", "")
+
+	var token, expectedCode string
+	var attempts int
+	err = s.db.QueryRow(
+		`SELECT token, code, attempts FROM login_tokens WHERE user_id = ? AND expires_at > ? LIMIT 1`,
+		u.ID, time.Now().UTC(),
+	).Scan(&token, &expectedCode, &attempts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, err
+	}
+
+	if subtle.ConstantTimeCompare([]byte(code), []byte(expectedCode)) != 1 {
+		if attempts+1 >= 5 {
+			_, _ = s.db.Exec(`DELETE FROM login_tokens WHERE token = ?`, token)
+		} else {
+			_, _ = s.db.Exec(`UPDATE login_tokens SET attempts = attempts + 1 WHERE token = ?`, token)
+		}
+		return User{}, ErrNotFound
+	}
+
+	_, _ = s.db.Exec(`DELETE FROM login_tokens WHERE token = ?`, token)
+	return u, nil
 }
 
 // --- Sessions ---
@@ -254,12 +348,12 @@ func (s *Store) GetSessionUser(token string) (User, error) {
 	var u User
 	var adminInt int
 	err := s.db.QueryRow(`
-		SELECT u.id, u.name, u.email, u.password_hash, u.is_admin, u.device_type, u.device_email, u.created_at
+		SELECT u.id, u.name, u.email, u.opds_token, u.is_admin, u.device_type, u.device_email, u.created_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token = ? AND s.expires_at > ?
 	`, token, time.Now().UTC()).Scan(
-		&u.ID, &u.Name, &u.Email, &u.PasswordHash, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt,
+		&u.ID, &u.Name, &u.Email, &u.OPDSToken, &adminInt, &u.DeviceType, &u.DeviceEmail, &u.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
@@ -277,6 +371,7 @@ func (s *Store) CleanupExpired() {
 	now := time.Now().UTC()
 	_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now)
 	_, _ = s.db.Exec(`DELETE FROM transfer_codes WHERE expires_at <= ?`, now)
+	_, _ = s.db.Exec(`DELETE FROM login_tokens WHERE expires_at <= ?`, now)
 }
 
 // --- Invites ---
@@ -496,6 +591,20 @@ func randomHex(nBytes int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+func randomDigits(length int) (string, error) {
+	ten := big.NewInt(10)
+	var sb strings.Builder
+	sb.Grow(length)
+	for range length {
+		n, err := rand.Int(rand.Reader, ten)
+		if err != nil {
+			return "", err
+		}
+		sb.WriteByte(byte('0' + n.Int64()))
+	}
+	return sb.String(), nil
 }
 
 func randomShortCode(length int) (string, error) {

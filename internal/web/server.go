@@ -2,6 +2,7 @@ package web
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/xml"
@@ -18,8 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"bookshelf/internal/config"
 	"bookshelf/internal/db"
 	"bookshelf/internal/epub"
@@ -33,6 +32,7 @@ const (
 	sessionCookieName = "bookshelf_session"
 	einkCookieName    = "bookshelf_eink"
 	sessionTTL        = 30 * 24 * time.Hour
+	loginTokenTTL     = 15 * time.Minute
 	transferCodeTTL   = 15 * time.Minute
 	inviteTTL         = 14 * 24 * time.Hour
 )
@@ -79,6 +79,7 @@ func NewServer(cfg config.Config, store *db.Store, m *mailer.Mailer) (*Server, e
 	pages := []string{
 		"setup.html",
 		"login.html",
+		"login_verify.html",
 		"invite_accept.html",
 		"library.html",
 		"book.html",
@@ -150,6 +151,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /setup", s.handleSetupSubmit)
 	s.mux.HandleFunc("GET /login", s.handleLoginPage)
 	s.mux.HandleFunc("POST /login", s.handleLoginSubmit)
+	s.mux.HandleFunc("GET /login/verify", s.handleLoginVerifyPage)
+	s.mux.HandleFunc("POST /login/verify", s.handleLoginVerifySubmit)
+	s.mux.HandleFunc("GET /login/magic/{token}", s.handleLoginMagic)
 	s.mux.HandleFunc("POST /logout", s.handleLogout)
 	s.mux.HandleFunc("GET /invite/{code}", s.handleInviteAcceptPage)
 	s.mux.HandleFunc("POST /invite/{code}", s.handleInviteAcceptSubmit)
@@ -176,7 +180,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /books/{id}/tolino-code", s.requireAuth(s.handleCreateTolinoCode))
 	s.mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettingsPage))
 	s.mux.HandleFunc("POST /settings", s.requireAuth(s.handleSettingsSubmit))
-	s.mux.HandleFunc("POST /settings/password", s.requireAuth(s.handlePasswordSubmit))
+	s.mux.HandleFunc("POST /settings/opds-token", s.requireAuth(s.handleRotateOPDSToken))
 	s.mux.HandleFunc("GET /invites", s.requireAuth(s.handleInvitesPage))
 	s.mux.HandleFunc("POST /invites", s.requireAuth(s.handleCreateInvite))
 	s.mux.HandleFunc("POST /invites/{code}/delete", s.requireAuth(s.handleDeleteInvite))
@@ -307,25 +311,19 @@ func (s *Server) handleSetupSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
 	email := strings.TrimSpace(r.FormValue("email"))
-	password := r.FormValue("password")
 	deviceType := r.FormValue("device_type")
 	deviceEmail := strings.TrimSpace(r.FormValue("device_email"))
 
-	if name == "" || !strings.Contains(email, "@") || len(password) < 6 {
+	if name == "" || !strings.Contains(email, "@") {
 		s.render(w, r, "setup.html", viewData{
 			Title:     "Setup Bookshelf",
-			Flash:     "Please enter your name, a valid email, and a password (at least 6 characters).",
+			Flash:     "Please enter your name and a valid email address.",
 			FlashType: "err",
 		})
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	u, err := s.store.CreateUser(name, email, string(hash), true, deviceType, deviceEmail)
+	u, err := s.store.CreateUser(name, email, true, deviceType, deviceEmail)
 	if err != nil {
 		s.render(w, r, "setup.html", viewData{
 			Title:     "Setup Bookshelf",
@@ -351,16 +349,80 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
-	email := strings.TrimSpace(r.FormValue("email"))
-	password := r.FormValue("password")
-
-	u, err := s.store.GetUserByEmail(email)
-	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
+	if !strings.Contains(email, "@") {
 		s.render(w, r, "login.html", viewData{
 			Title:     "Sign In",
-			Flash:     "Invalid email or password.",
+			Flash:     "Please enter a valid email address.",
 			FlashType: "err",
 		})
+		return
+	}
+
+	if u, err := s.store.GetUserByEmail(email); err == nil {
+		lt, err := s.store.CreateLoginToken(u.ID, loginTokenTTL)
+		if err == nil {
+			magicLink := s.baseURL(r) + "/login/magic/" + lt.Token
+			if s.mailer.Configured() {
+				if err := s.mailer.SendLoginEmail(u.Email, u.Name, lt.Code, magicLink); err != nil {
+					log.Printf("send login email to %s failed: %v", u.Email, err)
+					s.render(w, r, "login.html", viewData{
+						Title:     "Sign In",
+						Flash:     "Could not send sign-in email. Please try again later.",
+						FlashType: "err",
+					})
+					return
+				}
+			} else {
+				log.Printf("[DEV LOGIN] email=%s code=%s magic_link=%s", u.Email, lt.Code, magicLink)
+			}
+		}
+	}
+
+	http.Redirect(w, r, "/login/verify?email="+url.QueryEscape(email), http.StatusSeeOther)
+}
+
+func (s *Server) handleLoginVerifyPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.currentUser(r); ok {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.render(w, r, "login_verify.html", viewData{
+		Title: "Enter Sign-In Code",
+		Data: map[string]any{
+			"Email": r.URL.Query().Get("email"),
+		},
+	})
+}
+
+func (s *Server) handleLoginVerifySubmit(w http.ResponseWriter, r *http.Request) {
+	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
+	code := strings.TrimSpace(r.FormValue("code"))
+
+	u, err := s.store.VerifyLoginCode(email, code)
+	if err != nil {
+		s.render(w, r, "login_verify.html", viewData{
+			Title:     "Enter Sign-In Code",
+			Flash:     "Invalid or expired code. Request a new one if needed.",
+			FlashType: "err",
+			Data: map[string]any{
+				"Email": email,
+			},
+		})
+		return
+	}
+	if err := s.setSession(w, r, u.ID); err != nil {
+		http.Error(w, "session error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleLoginMagic(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	u, err := s.store.VerifyLoginToken(token)
+	if err != nil {
+		http.Redirect(w, r, "/login?err="+url.QueryEscape("Sign-in link is invalid or expired. Request a new one below."), http.StatusSeeOther)
 		return
 	}
 	if err := s.setSession(w, r, u.ID); err != nil {
@@ -411,26 +473,20 @@ func (s *Server) handleInviteAcceptSubmit(w http.ResponseWriter, r *http.Request
 
 	name := strings.TrimSpace(r.FormValue("name"))
 	email := strings.TrimSpace(r.FormValue("email"))
-	password := r.FormValue("password")
 	deviceType := r.FormValue("device_type")
 	deviceEmail := strings.TrimSpace(r.FormValue("device_email"))
 
-	if name == "" || !strings.Contains(email, "@") || len(password) < 6 {
+	if name == "" || !strings.Contains(email, "@") {
 		s.render(w, r, "invite_accept.html", viewData{
 			Title:     "Join Bookshelf",
-			Flash:     "Please enter your name, a valid email, and a password (at least 6 characters).",
+			Flash:     "Please enter your name and a valid email address.",
 			FlashType: "err",
 			Data:      inv,
 		})
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	u, err := s.store.CreateUser(name, email, string(hash), false, deviceType, deviceEmail)
+	u, err := s.store.CreateUser(name, email, false, deviceType, deviceEmail)
 	if err != nil {
 		msg := "Could not create account."
 		if errors.Is(err, db.ErrDuplicate) {
@@ -820,24 +876,12 @@ func (s *Server) handleSettingsSubmit(w http.ResponseWriter, r *http.Request, u 
 	http.Redirect(w, r, "/settings?msg="+url.QueryEscape("Settings saved."), http.StatusSeeOther)
 }
 
-func (s *Server) handlePasswordSubmit(w http.ResponseWriter, r *http.Request, u db.User) {
-	current := r.FormValue("current_password")
-	next := r.FormValue("new_password")
-	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(current)) != nil {
-		http.Redirect(w, r, "/settings?err="+url.QueryEscape("Current password is incorrect."), http.StatusSeeOther)
+func (s *Server) handleRotateOPDSToken(w http.ResponseWriter, r *http.Request, u db.User) {
+	if _, err := s.store.RotateOPDSToken(u.ID); err != nil {
+		http.Redirect(w, r, "/settings?err="+url.QueryEscape("Could not generate OPDS token."), http.StatusSeeOther)
 		return
 	}
-	if len(next) < 6 {
-		http.Redirect(w, r, "/settings?err="+url.QueryEscape("New password must be at least 6 characters."), http.StatusSeeOther)
-		return
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	_ = s.store.UpdateUserPassword(u.ID, string(hash))
-	http.Redirect(w, r, "/settings?msg="+url.QueryEscape("Password updated."), http.StatusSeeOther)
+	http.Redirect(w, r, "/settings?msg="+url.QueryEscape("New OPDS token generated."), http.StatusSeeOther)
 }
 
 func (s *Server) handleInvitesPage(w http.ResponseWriter, r *http.Request, u db.User) {
@@ -888,10 +932,10 @@ func (s *Server) handleDeleteInvite(w http.ResponseWriter, r *http.Request, u db
 // --- OPDS 1.2 Feed (HTTP Basic Auth) ---
 
 func (s *Server) checkBasicAuth(w http.ResponseWriter, r *http.Request) (db.User, bool) {
-	email, pass, ok := r.BasicAuth()
-	if ok {
-		if u, err := s.store.GetUserByEmail(email); err == nil {
-			if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(pass)) == nil {
+	email, token, ok := r.BasicAuth()
+	if ok && token != "" {
+		if u, err := s.store.GetUserByEmail(email); err == nil && u.OPDSToken != "" {
+			if subtle.ConstantTimeCompare([]byte(token), []byte(u.OPDSToken)) == 1 {
 				return u, true
 			}
 		}

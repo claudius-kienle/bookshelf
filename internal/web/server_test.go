@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"bookshelf/internal/config"
 	"bookshelf/internal/db"
@@ -68,13 +69,12 @@ func TestEndToEndFlow(t *testing.T) {
 	ts := httptest.NewServer(srv)
 	defer ts.Close()
 
-	// 1. Admin creates first account at /setup
+	// 1. Admin creates first account at /setup (no password needed)
 	adminJar, _ := cookiejar.New(nil)
 	adminClient := &http.Client{Jar: adminJar}
 	resp, err := adminClient.PostForm(ts.URL+"/setup", url.Values{
 		"name":         {"Claudius"},
 		"email":        {"admin@example.com"},
-		"password":     {"secret123"},
 		"device_type":  {"pocketbook"},
 		"device_email": {"claudius@pbsync.com"},
 	})
@@ -105,13 +105,12 @@ func TestEndToEndFlow(t *testing.T) {
 		t.Fatalf("expected invite code in redirect %q", loc)
 	}
 
-	// 3. Friend joins via invite link
+	// 3. Friend joins via invite link (no password)
 	friendJar, _ := cookiejar.New(nil)
 	friendClient := &http.Client{Jar: friendJar}
 	resp, err = friendClient.PostForm(ts.URL+"/invite/"+inviteCode, url.Values{
 		"name":        {"Lisa"},
 		"email":       {"lisa@example.com"},
-		"password":    {"tolino123"},
 		"device_type": {"tolino"},
 	})
 	if err != nil {
@@ -122,7 +121,48 @@ func TestEndToEndFlow(t *testing.T) {
 		t.Fatalf("expected 200 after invite signup, got %d", resp.StatusCode)
 	}
 
-	// 4. Friend uploads an EPUB
+	// 4. Test passwordless login via 6-digit code
+	friendUser, err := store.GetUserByEmail("lisa@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lt, err := store.CreateLoginToken(friendUser.ID, 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeJar, _ := cookiejar.New(nil)
+	codeClient := &http.Client{Jar: codeJar}
+	resp, err = codeClient.PostForm(ts.URL+"/login/verify", url.Values{
+		"email": {"lisa@example.com"},
+		"code":  {lt.Code},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(pageBytes), "Upload EPUB") {
+		t.Fatalf("expected logged-in library after 6-digit code login")
+	}
+
+	// 5. Test passwordless login via magic link
+	lt2, err := store.CreateLoginToken(friendUser.ID, 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	magicJar, _ := cookiejar.New(nil)
+	magicClient := &http.Client{Jar: magicJar}
+	resp, err = magicClient.Get(ts.URL + "/login/magic/" + lt2.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBytes, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(pageBytes), "Upload EPUB") {
+		t.Fatalf("expected logged-in library after magic link login")
+	}
+
+	// 6. Friend uploads an EPUB
 	epubBytes := makeEPUBBytes(t, "Dune", "Frank Herbert")
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -136,13 +176,13 @@ func TestEndToEndFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pageBytes, _ := io.ReadAll(resp.Body)
+	pageBytes, _ = io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(pageBytes), "Dune") || !strings.Contains(string(pageBytes), "Frank Herbert") {
 		t.Fatalf("uploaded book not visible in library")
 	}
 
-	// 5. Friend generates a Tolino /go transfer code
+	// 7. Friend generates a Tolino /go transfer code
 	noRedirectFriend := &http.Client{
 		Jar: friendJar,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -161,7 +201,7 @@ func TestEndToEndFlow(t *testing.T) {
 		t.Fatalf("expected 4-char transfer code, got %q (loc=%q)", code, loc)
 	}
 
-	// 6. Unauthenticated Tolino browser redeems the 4-char code at /go
+	// 8. Unauthenticated Tolino browser redeems the 4-char code at /go
 	tolinoClient := &http.Client{}
 	resp, err = tolinoClient.PostForm(ts.URL+"/go", url.Values{"code": {strings.ToLower(code)}})
 	if err != nil {
@@ -176,9 +216,14 @@ func TestEndToEndFlow(t *testing.T) {
 		t.Fatalf("downloaded epub bytes did not match uploaded epub")
 	}
 
-	// 7. OPDS feed works with HTTP Basic Auth
+	// 9. OPDS feed works with generated OPDS token
+	adminUser, _ := store.GetUserByEmail("admin@example.com")
+	opdsToken, err := store.RotateOPDSToken(adminUser.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	opdsReq, _ := http.NewRequest("GET", ts.URL+"/opds", nil)
-	opdsReq.SetBasicAuth("admin@example.com", "secret123")
+	opdsReq.SetBasicAuth("admin@example.com", opdsToken)
 	resp, err = tolinoClient.Do(opdsReq)
 	if err != nil {
 		t.Fatal(err)

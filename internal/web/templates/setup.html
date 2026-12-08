@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="card auth-card">
   <h1 style="margin-top:0">Create Admin Account</h1>
-  <p class="hint" style="margin-bottom:1.25rem">First-time setup. After creating your account, friends can only join via invite links you share.</p>
+  <p class="hint" style="margin-bottom:1.25rem">First-time setup. After creating your account, friends can only join via invite links you share. Sign-in is passwordless via email.</p>
 
   <form method="post" action="/setup">
     <div class="field">
@@ -9,12 +9,9 @@
       <input id="name" name="name" type="text" required autofocus placeholder="Alex">
     </div>
     <div class="field">
-      <label for="email">Login Email</label>
+      <label for="email">Your Email</label>
       <input id="email" name="email" type="email" required placeholder="alex@example.com">
-    </div>
-    <div class="field">
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" minlength="6" required>
+      <div class="hint">Used to receive 6-digit sign-in codes and magic links.</div>
     </div>
     <div class="field">
       <label for="device_type">Your E-Reader</label>

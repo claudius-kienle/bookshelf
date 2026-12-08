@@ -3,7 +3,7 @@
 An ultra-lightweight, self-hosted EPUB library for sharing books with friends on **PocketBook** and **Tolino**.
 
 - **Tiny footprint:** Single static Go binary + SQLite (`CGO_ENABLED=0`), ~15–30 MB RAM on k3s.
-- **Invite-only:** First run creates your admin account at `/setup`; afterwards friends can only join via one-time invite links.
+- **Invite-only & passwordless:** First run creates your admin account at `/setup`; afterwards friends join via one-time invite links and sign in with a 6-digit email code or clickable magic link (zero passwords to remember).
 - **Everyone can upload & share:** Drag/select `.epub` files; title, author, description, and cover are extracted automatically.
 - **PocketBook:** 1-click **Send to PocketBook** via SMTP (`@pbsync.com`), plus an `/opds` Atom feed (HTTP Basic Auth).
 - **Tolino:**

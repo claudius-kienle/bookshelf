@@ -1,0 +1,21 @@
+{{define "content"}}
+<div class="card auth-card">
+  <h1 style="margin-top:0">Check Your Email</h1>
+  <p class="hint" style="margin-bottom:1.25rem">
+    If <strong>{{.Data.Email}}</strong> is registered, we sent a 6-digit code and a clickable magic link (valid for 15 minutes).
+  </p>
+
+  <form method="post" action="/login/verify">
+    <input type="hidden" name="email" value="{{.Data.Email}}">
+    <div class="field">
+      <label for="code">6-Digit Code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9 ]{6,8}" maxlength="8" autocomplete="one-time-code" required autofocus placeholder="123456" style="font-family:monospace;font-size:1.5rem;letter-spacing:0.25em;text-align:center">
+    </div>
+    <button class="btn btn-primary" type="submit" style="width:100%">Sign In</button>
+  </form>
+
+  <p class="hint" style="margin-top:1rem;text-align:center">
+    Didn't get it? <a href="/login">Try again</a>
+  </p>
+</div>
+{{end}}

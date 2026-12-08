@@ -75,6 +75,36 @@ func (m *Mailer) SendEPUB(toEmail, bookTitle, filePath string) error {
 	return m.sendMail(toEmail, msg)
 }
 
+// SendLoginEmail sends a passwordless sign-in email containing both a 6-digit code and a clickable magic link.
+func (m *Mailer) SendLoginEmail(toEmail, userName, code, magicLink string) error {
+	if !m.Configured() {
+		return errors.New("SMTP is not configured on the server (set SMTP_HOST and SMTP_FROM)")
+	}
+	toEmail = strings.TrimSpace(toEmail)
+	if !strings.Contains(toEmail, "@") {
+		return errors.New("invalid recipient email address")
+	}
+
+	clean := func(s string) string {
+		return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+	}
+
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "From: %s\r\n", clean(m.cfg.SMTPFrom))
+	fmt.Fprintf(&buf, "To: %s\r\n", clean(toEmail))
+	fmt.Fprintf(&buf, "Subject: Your Bookshelf sign-in code: %s\r\n", clean(code))
+	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
+	fmt.Fprintf(&buf, "MIME-Version: 1.0\r\n")
+	fmt.Fprintf(&buf, "Content-Type: text/plain; charset=utf-8\r\n")
+	fmt.Fprintf(&buf, "\r\n")
+	fmt.Fprintf(&buf, "Hi %s,\r\n\r\n", clean(userName))
+	fmt.Fprintf(&buf, "Your 6-digit Bookshelf sign-in code is:\r\n\r\n    %s\r\n\r\n", clean(code))
+	fmt.Fprintf(&buf, "Or click this link to sign in directly:\r\n%s\r\n\r\n", clean(magicLink))
+	fmt.Fprintf(&buf, "This code and link expire in 15 minutes and can only be used once.\r\n")
+
+	return m.sendMail(toEmail, buf.Bytes())
+}
+
 func buildMIMEMessage(from, to, subject, filename string, attachment []byte) ([]byte, error) {
 	b := make([]byte, 12)
 	if _, err := rand.Read(b); err != nil {

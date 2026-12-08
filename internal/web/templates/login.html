@@ -1,16 +1,13 @@
 {{define "content"}}
 <div class="card auth-card">
   <h1 style="margin-top:0">Sign In</h1>
+  <p class="hint" style="margin-bottom:1.25rem">Enter your email and we'll send you a 6-digit code and a one-click sign-in link.</p>
   <form method="post" action="/login">
     <div class="field">
       <label for="email">Email</label>
-      <input id="email" name="email" type="email" required autofocus>
+      <input id="email" name="email" type="email" required autofocus placeholder="you@example.com">
     </div>
-    <div class="field">
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" required>
-    </div>
-    <button class="btn btn-primary" type="submit" style="width:100%">Sign In</button>
+    <button class="btn btn-primary" type="submit" style="width:100%">Send Sign-In Code</button>
   </form>
   <p class="hint" style="margin-top:1rem;text-align:center">
     Need access? Ask a friend for an invite link.<br>
