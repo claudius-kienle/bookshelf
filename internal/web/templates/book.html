@@ -45,6 +45,13 @@
       {{end}}
     </div>
 
+    {{if .Data.Styled}}
+      <p class="hint">
+        Delivered in your <a href="/settings">reading style</a>.
+        <a href="/books/{{$b.ID}}/download?original=1">Download original</a>
+      </p>
+    {{end}}
+
     {{if $b.Description}}
       <p style="white-space:pre-line">{{$b.Description}}</p>
     {{end}}

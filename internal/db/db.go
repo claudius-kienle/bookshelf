@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"bookshelf/internal/epub"
 )
 
 var (
@@ -165,8 +168,19 @@ CREATE TABLE IF NOT EXISTS transfer_codes (
 );
 CREATE INDEX IF NOT EXISTS idx_transfer_expires ON transfer_codes(expires_at);
 `
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	// Databases created before reading styles existed lack this column.
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'reading_style'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		_, err := s.db.Exec(`ALTER TABLE users ADD COLUMN reading_style TEXT NOT NULL DEFAULT ''`)
+		return err
+	}
+	return nil
 }
 
 // --- Users ---
@@ -228,6 +242,32 @@ func (s *Store) UpdateUserProfile(id int64, name, deviceType, deviceEmail string
 		`UPDATE users SET name = ?, device_type = ?, device_email = ? WHERE id = ?`,
 		strings.TrimSpace(name), deviceType, strings.TrimSpace(deviceEmail), id,
 	)
+	return err
+}
+
+// ReadingStyle returns how the user wants exported books to be formatted.
+func (s *Store) ReadingStyle(userID int64) (epub.Style, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT reading_style FROM users WHERE id = ?`, userID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return epub.Style{}, ErrNotFound
+	}
+	if err != nil || raw == "" {
+		return epub.Style{}, err
+	}
+	var style epub.Style
+	if err := json.Unmarshal([]byte(raw), &style); err != nil {
+		return epub.Style{}, fmt.Errorf("decode reading style: %w", err)
+	}
+	return style.Normalize(), nil
+}
+
+func (s *Store) UpdateReadingStyle(userID int64, style epub.Style) error {
+	raw, err := json.Marshal(style.Normalize())
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE users SET reading_style = ? WHERE id = ?`, string(raw), userID)
 	return err
 }
 
@@ -568,21 +608,23 @@ func (s *Store) CreateTransferCode(bookID, userID int64, ttl time.Duration) (Tra
 	return TransferCode{}, errors.New("could not generate unique transfer code")
 }
 
-func (s *Store) RedeemTransferCode(code string) (Book, error) {
+// RedeemTransferCode returns the book behind a code and the ID of the user who created the code.
+func (s *Store) RedeemTransferCode(code string) (Book, int64, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
-	var bookID int64
+	var bookID, createdBy int64
 	err := s.db.QueryRow(
-		`SELECT book_id FROM transfer_codes WHERE code = ? AND expires_at > ?`,
+		`SELECT book_id, created_by FROM transfer_codes WHERE code = ? AND expires_at > ?`,
 		code, time.Now().UTC(),
-	).Scan(&bookID)
+	).Scan(&bookID, &createdBy)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Book{}, ErrNotFound
+		return Book{}, 0, ErrNotFound
 	}
 	if err != nil {
-		return Book{}, err
+		return Book{}, 0, err
 	}
 	_, _ = s.db.Exec(`UPDATE transfer_codes SET downloads = downloads + 1 WHERE code = ?`, code)
-	return s.GetBook(bookID)
+	b, err := s.GetBook(bookID)
+	return b, createdBy, err
 }
 
 func randomHex(nBytes int) (string, error) {

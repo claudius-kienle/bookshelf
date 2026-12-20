@@ -5,6 +5,7 @@ An ultra-lightweight, self-hosted EPUB library for sharing books with friends on
 - **Tiny footprint:** Single static Go binary + SQLite (`CGO_ENABLED=0`), ~15–30 MB RAM on k3s.
 - **Invite-only & passwordless:** First run creates your admin account at `/setup`; afterwards friends join via one-time invite links and sign in with a 6-digit email code or clickable magic link (zero passwords to remember).
 - **Everyone can upload & share:** Drag/select `.epub` files; title, author, description, and cover are extracted automatically.
+- **Your reading style:** Each user can pick a font, text size, line spacing, margins and alignment in Settings. Bookshelf applies them to a copy of each book on download, OPDS, `/go` and Send to PocketBook; the stored originals never change. Fixed-layout and copy-protected books are delivered as they are.
 - **PocketBook:** 1-click **Send to PocketBook** via SMTP (`@pbsync.com`), plus an `/opds` Atom feed (HTTP Basic Auth).
 - **Tolino:**
   - **4-character `/go` transfer codes** (like `send.djazz.se`): pick a book on your phone → type the 4-char code on `your-domain/go` in the Tolino browser → instant EPUB download with zero login typing on e-ink.

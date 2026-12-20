@@ -180,6 +180,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /books/{id}/tolino-code", s.requireAuth(s.handleCreateTolinoCode))
 	s.mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettingsPage))
 	s.mux.HandleFunc("POST /settings", s.requireAuth(s.handleSettingsSubmit))
+	s.mux.HandleFunc("POST /settings/reading-style", s.requireAuth(s.handleReadingStyleSubmit))
 	s.mux.HandleFunc("POST /settings/opds-token", s.requireAuth(s.handleRotateOPDSToken))
 	s.mux.HandleFunc("GET /invites", s.requireAuth(s.handleInvitesPage))
 	s.mux.HandleFunc("POST /invites", s.requireAuth(s.handleCreateInvite))
@@ -661,6 +662,10 @@ func (s *Server) handleBookDetail(w http.ResponseWriter, r *http.Request, u db.U
 		http.NotFound(w, r)
 		return
 	}
+	style, err := s.store.ReadingStyle(u.ID)
+	if err != nil {
+		log.Printf("load reading style of user %d: %v", u.ID, err)
+	}
 	s.render(w, r, "book.html", viewData{
 		Title: b.Title,
 		User:  &u,
@@ -668,6 +673,7 @@ func (s *Server) handleBookDetail(w http.ResponseWriter, r *http.Request, u db.U
 			"Book":    b,
 			"CanEdit": u.IsAdmin || b.UploadedBy == u.ID,
 			"Code":    r.URL.Query().Get("code"),
+			"Styled":  !style.IsZero(),
 		},
 	})
 }
@@ -732,15 +738,59 @@ func (s *Server) handleBookDownload(w http.ResponseWriter, r *http.Request, u db
 		http.NotFound(w, r)
 		return
 	}
-	s.serveEPUB(w, r, b)
+	if r.URL.Query().Get("original") == "1" {
+		s.serveFile(w, r, b, filepath.Join(s.cfg.DataDir, b.FilePath))
+		return
+	}
+	s.serveEPUB(w, r, b, u.ID)
 }
 
-func (s *Server) serveEPUB(w http.ResponseWriter, r *http.Request, b db.Book) {
-	absPath := filepath.Join(s.cfg.DataDir, b.FilePath)
+// serveEPUB delivers a book in the reading style of the given user.
+func (s *Server) serveEPUB(w http.ResponseWriter, r *http.Request, b db.Book, styleUserID int64) {
+	absPath, _, cleanup := s.exportBook(b, styleUserID)
+	defer cleanup()
+	s.serveFile(w, r, b, absPath)
+}
+
+func (s *Server) serveFile(w http.ResponseWriter, r *http.Request, b db.Book, absPath string) {
 	filename := mailer.SafeFilename(b.Title)
 	w.Header().Set("Content-Type", "application/epub+zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename=%q`, filename))
 	http.ServeFile(w, r, absPath)
+}
+
+// exportBook returns the path of the book formatted in the user's reading style.
+// If the book cannot be restyled, it returns the original and sets fallback.
+// The caller must call cleanup when it is done with the file.
+func (s *Server) exportBook(b db.Book, userID int64) (absPath string, fallback bool, cleanup func()) {
+	original := filepath.Join(s.cfg.DataDir, b.FilePath)
+	noop := func() {}
+
+	style, err := s.store.ReadingStyle(userID)
+	if err != nil {
+		log.Printf("load reading style of user %d: %v", userID, err)
+		return original, true, noop
+	}
+	if style.IsZero() {
+		return original, false, noop
+	}
+
+	tmp, err := os.CreateTemp(filepath.Join(s.cfg.DataDir, "books"), "export-*.epub")
+	if err != nil {
+		log.Printf("create export file: %v", err)
+		return original, true, noop
+	}
+	remove := func() { _ = os.Remove(tmp.Name()) }
+	err = epub.Restyle(tmp, original, style)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		remove()
+		log.Printf("restyle book %d, delivering original: %v", b.ID, err)
+		return original, true, noop
+	}
+	return tmp.Name(), false, remove
 }
 
 func (s *Server) handleBookCover(w http.ResponseWriter, r *http.Request, u db.User) {
@@ -783,13 +833,18 @@ func (s *Server) handleSendEmail(w http.ResponseWriter, r *http.Request, u db.Us
 		return
 	}
 
-	absPath := filepath.Join(s.cfg.DataDir, b.FilePath)
+	absPath, fallback, cleanup := s.exportBook(b, u.ID)
+	defer cleanup()
 	if err := s.mailer.SendEPUB(targetEmail, b.Title, absPath); err != nil {
 		log.Printf("send email error: %v", err)
 		http.Redirect(w, r, back+"?err="+url.QueryEscape("Email failed: "+err.Error()), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, back+"?msg="+url.QueryEscape(fmt.Sprintf("Sent %q to %s!", b.Title, targetEmail)), http.StatusSeeOther)
+	msg := fmt.Sprintf("Sent %q to %s!", b.Title, targetEmail)
+	if fallback {
+		msg += " Your reading style could not be applied to this book, so it was sent in its original format."
+	}
+	http.Redirect(w, r, back+"?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 func (s *Server) handleCreateTolinoCode(w http.ResponseWriter, r *http.Request, u db.User) {
@@ -838,7 +893,7 @@ func (s *Server) handleGoRedeem(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	b, err := s.store.RedeemTransferCode(code)
+	b, createdBy, err := s.store.RedeemTransferCode(code)
 	if err != nil {
 		s.render(w, r, "go.html", viewData{
 			Title:     "Get Book",
@@ -847,16 +902,48 @@ func (s *Server) handleGoRedeem(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.serveEPUB(w, r, b)
+	s.serveEPUB(w, r, b, createdBy)
 }
 
 // --- Settings & Invites Handlers ---
 
 func (s *Server) handleSettingsPage(w http.ResponseWriter, r *http.Request, u db.User) {
+	style, err := s.store.ReadingStyle(u.ID)
+	if err != nil {
+		log.Printf("load reading style of user %d: %v", u.ID, err)
+	}
+	type styleField struct {
+		Name, Label, Value string
+		Options            []epub.Option
+	}
 	s.render(w, r, "settings.html", viewData{
 		Title: "Settings",
 		User:  &u,
+		Data: map[string]any{
+			"StyleFields": []styleField{
+				{"font", "Font", style.Font, epub.FontOptions},
+				{"size", "Text size", style.Size, epub.SizeOptions},
+				{"line", "Line spacing", style.Line, epub.LineOptions},
+				{"margin", "Side margins", style.Margin, epub.MarginOptions},
+				{"align", "Alignment", style.Align, epub.AlignOptions},
+			},
+		},
 	})
+}
+
+func (s *Server) handleReadingStyleSubmit(w http.ResponseWriter, r *http.Request, u db.User) {
+	style := epub.Style{
+		Font:   r.FormValue("font"),
+		Size:   r.FormValue("size"),
+		Line:   r.FormValue("line"),
+		Margin: r.FormValue("margin"),
+		Align:  r.FormValue("align"),
+	}
+	if err := s.store.UpdateReadingStyle(u.ID, style); err != nil {
+		http.Redirect(w, r, "/settings?err="+url.QueryEscape("Could not save your reading style."), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/settings?msg="+url.QueryEscape("Reading style saved. It applies to every book you download or send from now on."), http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsSubmit(w http.ResponseWriter, r *http.Request, u db.User) {
@@ -1012,7 +1099,8 @@ func (s *Server) handleOPDS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOPDSDownload(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.checkBasicAuth(w, r); !ok {
+	u, ok := s.checkBasicAuth(w, r)
+	if !ok {
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -1025,7 +1113,7 @@ func (s *Server) handleOPDSDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.serveEPUB(w, r, b)
+	s.serveEPUB(w, r, b, u.ID)
 }
 
 func formatBytes(b int64) string {

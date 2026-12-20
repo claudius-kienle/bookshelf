@@ -33,6 +33,30 @@
   </div>
 
   <div class="card">
+    <h2 style="margin-top:0;font-size:1.1rem">Reading Style</h2>
+    <p class="hint" style="margin-top:0">
+      Applied to every book you download or send, so that all books look alike. The shared originals never change.
+    </p>
+    <form method="post" action="/settings/reading-style">
+      {{range .Data.StyleFields}}
+      {{$value := .Value}}
+      <div class="field">
+        <label for="style_{{.Name}}">{{.Label}}</label>
+        <select id="style_{{.Name}}" name="{{.Name}}">
+          {{range .Options}}<option value="{{.Value}}" {{if eq .Value $value}}selected{{end}}>{{.Label}}</option>
+          {{end}}
+        </select>
+      </div>
+      {{end}}
+      <p class="hint">
+        On your e-reader, keep the font set to the book's own (document default) font. Otherwise the device replaces the one you chose here.
+        Books already on your device change only when you send them again.
+      </p>
+      <button class="btn btn-primary" type="submit">Save Reading Style</button>
+    </form>
+  </div>
+
+  <div class="card">
     <h2 style="margin-top:0;font-size:1.1rem">Tolino &amp; PocketBook Tips</h2>
     <ul style="padding-left:1.25rem;margin-bottom:0">
       <li><strong>Tolino (easiest):</strong> Bookmark <code>{{.BaseURL}}/go</code> in your Tolino browser. On your phone, tap <em>Tolino Code</em> on any book, then type the 4-character code on your Tolino.</li>
